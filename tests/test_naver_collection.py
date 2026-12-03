@@ -84,7 +84,6 @@ class NaverCollectionTests(unittest.IsolatedAsyncioTestCase):
         self.page.goto = AsyncMock(return_value=None)
         self.page.wait_for_selector = AsyncMock(return_value=None)
         self.page.close = AsyncMock()
-        self.page.context.cookies = AsyncMock(return_value=[])
 
         def evaluate(*args, **kwargs):
             spec = args[1] if len(args) > 1 else kwargs.get("arg")
@@ -290,7 +289,6 @@ class NaverBulkProductUrlTests(unittest.IsolatedAsyncioTestCase):
         self.page.goto = AsyncMock(return_value=None)
         self.page.wait_for_selector = AsyncMock(return_value=None)
         self.page.close = AsyncMock()
-        self.page.context.cookies = AsyncMock(return_value=[])
 
         def evaluate(*args, **kwargs):
             spec = args[1] if len(args) > 1 else kwargs.get("arg")

@@ -1,5 +1,13 @@
 # 변경 히스토리
 
+## 2026-12-03 — 네이버 로그인 상태 진단을 쿠키 조회에서 화면 신호로 교체
+
+- [네이버] `NaverDiagnostics.check()` 가 `#gnb_my_layer` 표시 여부(`authenticated_present`)를 마커 evaluate 로 읽어 `authenticated_session` 을 기록한다. 기록만 하고 수집은 계속하는 의미는 그대로다. 마커를 관측하지 못하면(evaluate 실패·timeout) False 다. 원인은 ego lite 0.6.4.28(2026-12-03 자동 업데이트)이 `Network.getCookies` 를 "Reading cookies is not allowed" 로 거부해 `check()` 가 매번 RuntimeError 를 내고 네이버 수집·전체 실행이 멈춘 것이다. 실측으로 로그아웃 상태에서 `#gnb_my_layer` 는 display:none, `#gnb_login_layer` 는 보인다. 로그인 상태에서 보인다는 것은 추정이다(개인 계정 로그인 금지로 실측 불가).
+  - SUPERSEDED: NID_AUT/NID_SES 쿠키 존재로 판정 — ego lite 가 쿠키 조회를 막음.
+- [네이버] 실측(2026-12-03, `main.py --mode crawl --site marketplace`). 8개 스토어 195개 수집, 진단 status 모두 success, `authenticated_session` 모두 False. smartstore(aint) 화면에도 같은 `#gnb_my_layer`(display:none)가 있음을 확인했다. 8곳 중 7곳의 진단에 `last_dom_check_exception_class=TimeoutError`가 남는다. `EgoClient.call`이 잠금 하나로 명령을 직렬화하고 `goto`가 로드 끝까지 잠금을 잡아, 이동 중 `run()`의 짧은 점검(마커 evaluate, 2초 제한)이 잠금 대기로 시간 초과되는 것으로 본다(코드 근거, 추정). 예전에는 제한 60초인 쿠키 조회가 먼저 잠금을 기다려 드러나지 않았다. 마커 스크립트 자체는 로드 후 2~6ms, 이동 중 최대 574ms였다(실측). 이동 직후 `check("navigation")`이 다시 점검하므로 수집에는 영향이 없다.
+- [ego] 호출처가 없어진 `EgoPage.cookies`·`_CookieJar`·`EgoPage.context`, `space_host.mjs` 의 `cookies` op 를 삭제했다.
+- [네이버] `_REASONS["authenticated_session"]`('쿠키 감지 — 중단') 항목을 삭제했다. `_REASONS` 는 `NaverAccessError`·`NaverCollectionError` 생성 때만 읽히는데 이 사유는 `_note_access` 에서 기록만 하고 `_set_block` 으로 가지 않아 읽힐 수 없었다.
+
 ## 2026-11-25 — 무신사 캠페인 수집 브랜드에 nike, ugg 추가
 
 - [무신사] `config.MUSINSA_KREAM_BRANDS`에 `nike`, `ugg`를 더해 10개로 늘렸다. 주인이 승인했다. 코드 변경은 없고 설정값만 바뀐다.

@@ -334,10 +334,10 @@ resell-sniper/
 
 ### naver/diagnostics.py
 - `safe_url(url)` — 기록할 URL에서 쿼리·fragment·사용자 인증정보를 제외한다.
-- `classify_access(...)` — 정확한 보호조치/로그인 URL 또는 화면의 강한 신호와 인증 쿠키 존재 여부로 접근 상태를 분류한다. 일반 로그인 링크는 신호로 사용하지 않는다.
+- `classify_access(...)` — 정확한 보호조치/로그인 URL 또는 화면의 강한 신호와 로그인 상태 화면 신호(`authenticated`)로 접근 상태를 분류한다. 일반 로그인 링크는 신호로 사용하지 않는다.
 - `NaverAccessError` / `NaverCollectionError` — 진단 코드와 보고서 경로를 포함한 접근 제한/수집 실패 예외. 계정 보호는 `CrawlBlockedError` 계열로 자동 재시도하지 않는다.
-- `NaverDiagnostics` — 네이버 document/XHR/fetch의 요청·HTTP 상태·실패 수와 안전한 이벤트를 수집한다. 주 문서와 알려진 상품 목록 API의 403/429, 계정 보호는 중단 신호다. 로그인·보안 확인은 `pause_reason`만 남기고 수집을 유지한다. 인증 쿠키는 기록만 한다. 광고·개인화 보조 응답은 진단만 남긴다. `attach()`로 감시 시작, `check()`/`run()`으로 접근 상태를 점검하고 중단 신호면 작업을 취소, `finish()`로 결과 저장, `close()`로 리스너 정리.
-- 인증 쿠키는 존재 여부만 기록한다. 응답 본문·헤더·쿠키 값·입력값·페이지 제목·HTML·스크린샷은 저장하지 않는다. 진단은 디렉터리를 만든 뒤 `write_json_atomic`으로 `output/YYYYMMDD/diagnostics/naver_<run_id>_<site>.json`에 저장한다. `OSError`는 경고와 `diagnostic_write_error`만 남기고 원래 제한 오류를 덮어쓰지 않는다. 내부 서버 판정 사유를 확정하는 기능은 아니다.
+- `NaverDiagnostics` — 네이버 document/XHR/fetch의 요청·HTTP 상태·실패 수와 안전한 이벤트를 수집한다. 주 문서와 알려진 상품 목록 API의 403/429, 계정 보호는 중단 신호다. 로그인·보안 확인은 `pause_reason`만 남기고 수집을 유지한다. 로그인 상태 화면 신호(`#gnb_my_layer` 표시, 추정)는 `authenticated_session` 으로 기록만 한다. 광고·개인화 보조 응답은 진단만 남긴다. `attach()`로 감시 시작, `check()`/`run()`으로 접근 상태를 점검하고 중단 신호면 작업을 취소, `finish()`로 결과 저장, `close()`로 리스너 정리.
+- `authenticated_session` 은 `check()` 마커 evaluate(2초 timeout)의 `authenticated_present` 관측값이며 관측하지 못하면 False 다. ego lite 0.6.4.28 이 쿠키 조회를 거부해 쿠키는 읽지 않는다. 응답 본문·헤더·쿠키 값·입력값·페이지 제목·HTML·스크린샷은 저장하지 않는다. 진단은 디렉터리를 만든 뒤 `write_json_atomic`으로 `output/YYYYMMDD/diagnostics/naver_<run_id>_<site>.json`에 저장한다. `OSError`는 경고와 `diagnostic_write_error`만 남기고 원래 제한 오류를 덮어쓰지 않는다. 내부 서버 판정 사유를 확정하는 기능은 아니다.
 
 ### naver/checkpoint.py
 - `CHECKPOINT_VERSION` — 완료 캐시 형식 버전. 현재 값은 2. 경로 해시(identity)와 저장 JSON의 `version`에 함께 기록한다. 상품 URL 생성 규칙처럼 저장 형식이 바뀌면 올려, 이전 형식의 같은 날 파일은 조회하지 않고 내용의 버전이 달라도 복원하지 않는다.

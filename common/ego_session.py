@@ -324,20 +324,11 @@ class _Keyboard:
             self.page.url = result["url"]
 
 
-class _CookieJar:
-    def __init__(self, page):
-        self._page = page
-
-    async def cookies(self, urls=None):
-        return await self._page.cookies(urls)
-
-
 class EgoPage:
     def __init__(self, client):
         self.client = client
         self.url = "about:blank"
         self.main_frame = object()
-        self.context = _CookieJar(self)
         self.keyboard = _Keyboard(self)
         self._closed = False
         self._listeners = {"request": [], "response": [], "requestfailed": []}
@@ -453,10 +444,6 @@ class EgoPage:
             result = callback(payload)
             if asyncio.iscoroutine(result):
                 asyncio.create_task(result)
-
-    async def cookies(self, urls=None):
-        result = await self.client.call("cookies")
-        return result["cookies"]
 
 
 class EgoClient:

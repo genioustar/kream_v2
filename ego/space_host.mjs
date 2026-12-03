@@ -229,10 +229,6 @@ async function handle(cmd) {
     await page.screenshot(options);
     return { path: params.path };
   }
-  if (cmd.op === "cookies") {
-    const got = await page.cdp("Network.getCookies");
-    return { cookies: (got.cookies || []).map((cookie) => ({ name: cookie.name })) };
-  }
   if (cmd.op === "click") {
     await page.click(params.selector);
     await drain();

@@ -19,7 +19,6 @@ _REASONS = {
     "account_protection": "계정 보호조치 화면 감지 — 평소 사용하는 네이버 앱에서 계정 상태를 확인하세요",
     "login_required": "로그인 화면 감지 — 공개 상품을 비로그인 상태로 수집할 수 없어 중단합니다",
     "security_challenge": "보안 확인/접근 제한 화면 감지 — 자동 재시도 없이 중단합니다",
-    "authenticated_session": "네이버 인증 쿠키 감지 — 개인 계정을 사용하지 않도록 중단합니다",
     "http_403": "네이버 HTTP 403 접근 제한 — 자동 재시도 없이 중단합니다",
     "http_429": "네이버 HTTP 429 요청 제한 — 자동 재시도 없이 중단합니다",
     "network_error": "페이지/상품 요청 실패 — 네트워크 상태와 진단 기록을 확인하세요",
@@ -273,11 +272,8 @@ class NaverDiagnostics:
         sampled = bool(self.block_reason) or force or time.monotonic() - self._last_check >= 0.5
         if sampled:
             self._last_check = time.monotonic()
-            cookies = await self.page.context.cookies([
-                "https://nid.naver.com/", "https://brand.naver.com/", "https://smartstore.naver.com/",
-            ])
-            authenticated = any(cookie["name"] in ("NID_AUT", "NID_SES") for cookie in cookies)
-            self.data["authenticated_session"] = authenticated
+            # ego lite 0.6.4.28 이 쿠키 조회를 막아 화면 신호로 판정한다. 관측하지 못하면 False 로 둔다.
+            self.data["authenticated_session"] = False
             try:
                 markers = await asyncio.wait_for(self.page.evaluate("""() => {
                     const visible = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
@@ -288,8 +284,12 @@ class NaverDiagnostics:
                     const username = Array.from(document.querySelectorAll('input[name="id"], input[name="loginId"], input[autocomplete="username"]')).some(visible);
                     const challenge = /비정상적인 접근이 감지|접근이 제한되었습니다|자동입력 방지문자를 입력|자동입력 방지 문자를 입력/.test(text)
                         || Array.from(document.querySelectorAll('input[name="captcha"], input#captcha, input[name="captchaKey"]')).some(visible);
-                    return {protection_present: protection, login_present: password && username, challenge_present: challenge};
+                    // 로그인 시 #gnb_my_layer 가 보일 것으로 추정한다(개인 계정 로그인 금지라 실측 불가, 로그아웃 상태는 display:none 실측).
+                    const authenticated = visible(document.querySelector('#gnb_my_layer'));
+                    return {protection_present: protection, login_present: password && username, challenge_present: challenge, authenticated_present: authenticated};
                 }"""), timeout=2)
+                authenticated = bool(markers.pop("authenticated_present", False))
+                self.data["authenticated_session"] = authenticated
                 reason = classify_access(self.page.url, authenticated=authenticated, **markers)
                 if markers.get("login_present") or reason == "login_required":
                     reason = "account_protection" if reason == "account_protection" else "login_required"

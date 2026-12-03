@@ -44,12 +44,18 @@ class NaverDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.page = MagicMock()
         self.page.url = "https://smartstore.naver.com/test/best?token_help=TOKEN"
-        self.page.context.cookies = AsyncMock(return_value=[])
-        self.page.evaluate = AsyncMock(return_value={
-            "protection_present": False, "login_present": False, "challenge_present": False,
-        })
+        # ego lite 0.6.4.28 은 쿠키 조회를 거부한다. 호출하면 실패해 회귀를 막는다.
+        self.page.context.cookies = AsyncMock(side_effect=RuntimeError("Reading cookies is not allowed"))
+        self.page.evaluate = AsyncMock(return_value=self.markers(False))
         self.page.locator.return_value.count = AsyncMock(return_value=3)
         self.diagnostics = NaverDiagnostics(self.page, "test", self.page.url, "li.product", directory.name)
+
+    @staticmethod
+    def markers(authenticated):
+        return {
+            "protection_present": False, "login_present": False, "challenge_present": False,
+            "authenticated_present": authenticated,
+        }
 
     def response(self, status, path="/i/v1/products", resource="xhr", host="smartstore.naver.com"):
         url = f"https://{host}{path}?token_help=TOKEN"
@@ -61,7 +67,7 @@ class NaverDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         return response
 
     async def test_authenticated_session_is_recorded_and_collection_continues(self):
-        self.page.context.cookies.return_value = [{"name": "NID_AUT", "value": "TOKEN"}]
+        self.page.evaluate.return_value = self.markers(True)
         started = False
         async def operation():
             nonlocal started
@@ -71,6 +77,29 @@ class NaverDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.diagnostics.block_reason)
         self.assertTrue(self.diagnostics.data["authenticated_session"])
         self.assertNotIn("TOKEN", self.diagnostics.report_path.read_text())
+        self.page.context.cookies.assert_not_called()
+
+    async def test_no_authenticated_marker_records_false_and_never_reads_cookies(self):
+        self.diagnostics.data["authenticated_session"] = True
+        await self.diagnostics.check("navigation")
+        self.assertFalse(self.diagnostics.data["authenticated_session"])
+        self.assertIsNone(self.diagnostics.block_reason)
+        self.page.context.cookies.assert_not_called()
+
+    async def test_marker_script_uses_logged_in_layer_selector(self):
+        await self.diagnostics.check("navigation")
+        script = self.page.evaluate.await_args.args[0]
+        self.assertIn("#gnb_my_layer", script)
+        self.assertNotIn("gnb_login_layer", script)
+
+    async def test_marker_timeout_records_false_and_keeps_collecting(self):
+        self.diagnostics.data["authenticated_session"] = True
+        self.page.evaluate = AsyncMock(side_effect=asyncio.TimeoutError())
+        await self.diagnostics.check("navigation")
+        self.assertFalse(self.diagnostics.data["authenticated_session"])
+        self.assertIsNone(self.diagnostics.block_reason)
+        self.assertEqual(self.diagnostics.data["last_dom_check_exception_class"], "TimeoutError")
+        self.page.context.cookies.assert_not_called()
 
     async def test_http_200_protection_redirect_is_blocked(self):
         self.page.url = "https://nid.naver.com/user2/help/idSafetyRelease?token_help=TOKEN"
@@ -126,6 +155,7 @@ class NaverDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.page.url = "https://nid.naver.com/nidlogin.login"
         self.page.evaluate = AsyncMock(return_value={
             "protection_present": False, "login_present": True, "challenge_present": False,
+            "authenticated_present": False,
         })
         request = MagicMock()
         request.resource_type = "document"
@@ -160,6 +190,7 @@ class NaverDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.page.url = "https://nid.naver.com/nidlogin.login"
         self.page.evaluate = AsyncMock(return_value={
             "protection_present": False, "login_present": True, "challenge_present": False,
+            "authenticated_present": False,
         })
         self.page.locator.return_value.count = AsyncMock(return_value=0)
         calls = {"n": 0}

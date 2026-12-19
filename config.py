@@ -53,6 +53,8 @@ SEARCH_URLS = [
 ]
 MIN_TRADE_COUNT = 100
 MIN_PRICE_DIFF = 5000
+# 사이즈별 체결 수를 세는 기간(일). 사용자 결정: 최근 30일.
+KREAM_SIZE_TRADE_WINDOW_DAYS = 30
 # 브라우저 작업은 단일 탭·순차 실행으로 고정한다.
 SITE_DELAY_MIN_SEC = 1.0
 SITE_DELAY_MAX_SEC = 3.0

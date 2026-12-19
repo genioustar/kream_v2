@@ -11,7 +11,13 @@ from datetime import date
 from pathlib import Path
 
 from common.atomic_io import write_json_atomic
-from common.models import KreamProduct, MarketplaceProduct
+from common.models import (
+    SIZE_STATUS_KREAM_LOGGED_OUT,
+    SIZE_STATUS_VERIFIED,
+    KreamProduct,
+    KreamSizeData,
+    MarketplaceProduct,
+)
 from config import MIN_PRICE_DIFF, MIN_TRADE_COUNT
 from kream.comparator import effective_price, is_opportunity
 
@@ -113,29 +119,62 @@ class NegativeVerdict:
     marketplace_price: int | None = None
 
 
+def _judged_kream_price(
+    kream: KreamProduct,
+    kream_sizes: Mapping[str, KreamSizeData] | None,
+) -> int:
+    """부정 캐시 판정에 쓰는 Kream 가격.
+
+    사이즈 시세를 읽었으면 사이즈 즉시구매가 최댓값이다. 검색 카드 가격(사이즈 중 최저가)으로 판정하면
+    비싼 사이즈로 차익이 나는 모델이 다음 날 검색에서 빠진다. 사이즈 시세가 없으면 카드 가격이다.
+    """
+    size_data = None if kream_sizes is None else kream_sizes.get(kream.kream_url)
+    if size_data is None or size_data.status != SIZE_STATUS_VERIFIED:
+        return kream.kream_price
+    prices = [size.buy_now_price for size in size_data.sizes if size.buy_now_price is not None]
+    return max(prices) if prices else kream.kream_price
+
+
 def judge_unprofitable(
     kream_products: list[KreamProduct],
     lowest_price: int,
+    kream_sizes: Mapping[str, KreamSizeData] | None = None,
 ) -> NegativeVerdict | None:
     """모델번호 검증을 통과한 Kream 상품(1개 이상)을 판매처 최저가와 비교한다.
 
     차익 조건(comparator.is_opportunity)을 통과한 상품이 하나라도 있으면 None 이다.
     통과 상품이 없고 거래량이 충분한 상품도 없으면 low_trade, 있으면 price_gap 이다.
     price_gap 은 거래량이 충분한 상품 중 Kream 가격이 가장 높은 쪽을 기록한다.
+    Kream 가격은 _judged_kream_price 를 따른다(사이즈 시세가 있으면 즉시구매가 최댓값).
     """
-    enough_trade: list[KreamProduct] = []
+    enough_trade: list[tuple[KreamProduct, int]] = []
     for kream in kream_products:
-        if is_opportunity(lowest_price, kream.kream_price, kream.trade_count):
+        kream_price = _judged_kream_price(kream, kream_sizes)
+        if is_opportunity(lowest_price, kream_price, kream.trade_count):
             return None
         if kream.trade_count >= MIN_TRADE_COUNT:
-            enough_trade.append(kream)
+            enough_trade.append((kream, kream_price))
     if not enough_trade:
         return NegativeVerdict(REASON_LOW_TRADE)
-    closest = max(enough_trade, key=lambda kream: kream.kream_price)
+    _, closest_price = max(enough_trade, key=lambda pair: pair[1])
     return NegativeVerdict(
         REASON_PRICE_GAP,
-        kream_price=closest.kream_price,
+        kream_price=closest_price,
         marketplace_price=lowest_price,
+    )
+
+
+def _is_kream_logged_out(
+    kream_products: list[KreamProduct],
+    kream_sizes: Mapping[str, KreamSizeData] | None,
+) -> bool:
+    """이 모델의 Kream 상품 중 사이즈 수집이 로그아웃으로 끝난 것이 있으면 True."""
+    if kream_sizes is None:
+        return False
+    return any(
+        kream_sizes.get(kream.kream_url) is not None
+        and kream_sizes[kream.kream_url].status == SIZE_STATUS_KREAM_LOGGED_OUT
+        for kream in kream_products
     )
 
 
@@ -166,8 +205,12 @@ def record_unprofitable_models(
     kream_products_map: Mapping[str, list[KreamProduct]],
     lowest_prices: Mapping[str, int],
     today: date,
+    kream_sizes: Mapping[str, KreamSizeData] | None = None,
 ) -> None:
     """검증 통과 Kream 결과가 있는 모델을 판정해 부정 캐시에 기록한다.
+
+    kream_sizes 는 {kream_url: 사이즈 시세}. 있으면 judge_unprofitable 이 사이즈 즉시구매가 최댓값으로 판정한다.
+    Kream 사이즈 수집이 로그아웃으로 끝난 모델은 price_gap 을 기록하지 않는다(low_trade 는 사이즈와 무관해 그대로 기록).
 
     빈 결과(결과 없음·불일치)는 crawler 가 이미 기록했으니 건드리지 않는다.
     차익 조건을 통과한 모델은 기록하지 않고 기존 부정 항목도 지운다.
@@ -184,12 +227,16 @@ def record_unprofitable_models(
         if lowest_price is None:
             logger.warning("[%s] 판매처 가격을 찾지 못해 부정 캐시 판정을 건너뜁니다", model_name)
             continue
-        verdict = judge_unprofitable(kream_products, lowest_price)
+        verdict = judge_unprofitable(kream_products, lowest_price, kream_sizes)
         if verdict is None:
             cache.drop_negative(model_name)
             passed += 1
             continue
         if skip_low_trade and verdict.reason == REASON_LOW_TRADE:
+            continue
+        if verdict.reason == REASON_PRICE_GAP and _is_kream_logged_out(kream_products, kream_sizes):
+            # 로그아웃이면 사이즈 최댓값을 몰라 카드(최저가)로 판정한 것이라 비싼 사이즈 차익을 가릴 수 있다. 그날은 기록하지 않는다.
+            logger.debug("[%s] Kream 로그아웃 실행이라 price_gap 을 기록하지 않습니다", model_name)
             continue
         cache.remember_negative(
             model_name,

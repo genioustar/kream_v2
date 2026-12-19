@@ -27,7 +27,7 @@ import config
 from common.atomic_io import write_json_atomic
 from common.browser import create_browser
 from common.logger import setup_logging
-from common.models import MarketplaceProduct
+from common.models import MarketplaceProduct, SizeData
 from adidas.crawler import crawl_adidas
 from diff_output import diff_date_pair, discover_dates
 from kream.cache import (
@@ -41,6 +41,7 @@ from kream.cache import (
 from kream.comparator import find_arbitrage
 from kream.crawler import iter_kream_results
 from kream.history_marker import RESULT_FILENAME, load_previous_price_map, mark_result
+from kream.size_flow import collect_size_data
 from common.pacing import CrawlBlockedError
 from musinsa.crawler import crawl_musinsa
 from naver.crawler import crawl_marketplace
@@ -351,12 +352,15 @@ async def main(mode: str, site_keys: list[str] | None = None) -> None:
         logger.info("=" * 60)
 
         kream_products_map: dict = {}
+        size_data = SizeData()
 
         search_error = None
         try:
             async with create_browser() as context:
                 async for mn, products in iter_kream_results(chunk, context, cache=cache):
                     kream_products_map[mn] = products
+                # 같은 브라우저 세션에서 사이즈 시세와 구매처 재고를 읽는다. 중간에 중단돼도 읽은 값은 size_data 에 남는다.
+                await collect_size_data(context, kream_products_map, all_products, size_data)
         except Exception as exc:
             search_error = exc
             logger.error("%s 검색 중단 — 완료 결과를 저장합니다: %s", chunk_label, exc)
@@ -372,12 +376,14 @@ async def main(mode: str, site_keys: list[str] | None = None) -> None:
         logger.info("%s Kream 수집 완료 — %s개", chunk_label, chunk_kream)
 
         # 차익 비교 후 누적
-        chunk_results = find_arbitrage(all_products, kream_products_map)
+        chunk_results = find_arbitrage(all_products, kream_products_map, size_data)
         arbitrage_results.extend(chunk_results)
         arbitrage_results.sort(key=lambda r: r.price_diff, reverse=True)
 
         # crawler 의 일치 시 부정 항목 삭제는 위 검색 중에 끝났으므로, 여기서 기록한 사유가 같은 실행에서 지워지지 않는다.
-        record_unprofitable_models(cache, kream_products_map, lowest_prices, date.today())
+        record_unprofitable_models(
+            cache, kream_products_map, lowest_prices, date.today(), size_data.kream_sizes
+        )
 
         # 청크 결과와 같은 시점. 검색 중단이어도 여기까지 온 기록은 남긴다.
         _save_kream_cache(cache)

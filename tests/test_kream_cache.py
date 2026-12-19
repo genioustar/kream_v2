@@ -731,6 +731,7 @@ class KreamRecordOrderBehaviorTests(unittest.IsolatedAsyncioTestCase):
              patch("main._load_all_products", return_value=products), \
              patch("main.discover_dates", return_value=[]), \
              patch("main.create_browser", return_value=manager), \
+             patch("main.collect_size_data", AsyncMock()), \
              patch("main.iter_kream_results", results):
             await pipeline.main("kream")
         cache = KreamCache(Path(directory) / KREAM_CACHE_DIR_NAME)

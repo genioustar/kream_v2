@@ -387,7 +387,7 @@ resell-sniper/
 - 같은 캐시 디렉터리를 두 실행이 동시에 저장하면 나중 저장이 파일을 덮어쓴다. 파일은 깨지지 않고, 기록은 덜 쌓인 쪽이 된다.
 
 ### kream/parser.py
-- `KREAM_PRODUCT_CARD_SELECTOR` — 검색 카드 `<a>` 셀렉터. `KREAM_SELECTORS["search_results"]`, Enter 직전 href 스냅샷, 카드 추출이 같은 문자열을 쓴다.
+- `KREAM_PRODUCT_CARD_SELECTOR` — 검색 카드 `<a>` 셀렉터. 기존 카드(`a.product_card`)와 일부 검색에서 쓰이는 카드(`.product_card > a.layout_list_vertical`)를 함께 잡는다. `KREAM_SELECTORS["search_results"]`, Enter 직전 href 스냅샷, 카드 추출이 같은 문자열을 쓴다.
 - `KREAM_SELECTORS` — 검색 카드와 상세 `모델번호` 문단 셀렉터
 - `parse_kream_model_number(text)` — `모델번호 {값}` 문단에서 실제 모델번호 추출
 - `normalize_model_number(model_number)` — NFKC·대소문자·공백/구분자 표기를 비교용으로 정규화

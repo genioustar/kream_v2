@@ -1,5 +1,10 @@
 # 변경 히스토리
 
+## 2026-12-19 — Kream 검색 카드의 다른 레이아웃 인식
+
+- [Kream] `KREAM_PRODUCT_CARD_SELECTOR`에 `.product_card > a.layout_list_vertical[href*="/products/"]`를 더했다. 원인은 일부 검색(예: `1BZ811-V44`)에서 Kream이 `product_card`를 바깥 `div`로 옮기고 `<a>`를 `layout_list_vertical`로 그려, 카드 대기가 시간 초과되고 `search_kream`이 `CrawlBlockedError`로 전체 검색을 멈춘 것이다. 같은 결과 1개 검색인 `09T3139-410`은 기존 `a.product_card`라, 어떤 조건에서 바뀌는지는 아직 모른다. 같은 날 두 번 실행 모두 이 모델에서 멈췄다. 차단은 아니었다. 안쪽 `<p>` 구조는 같아 카드 추출 JS는 그대로다. 같은 카드의 중고 링크(`/used`)는 다른 클래스라 걸리지 않는다.
+- [Kream] 실측(2026-12-19, ego lite, `_search_kream_once` 직접 호출). `1BZ811-V44`가 카드 1개를 찾아 상세 검증으로 넘어갔고, `165904`는 전과 같이 14개였다.
+
 ## 2026-12-03 — 네이버 로그인 상태 진단을 쿠키 조회에서 화면 신호로 교체
 
 - [네이버] `NaverDiagnostics.check()` 가 `#gnb_my_layer` 표시 여부(`authenticated_present`)를 마커 evaluate 로 읽어 `authenticated_session` 을 기록한다. 기록만 하고 수집은 계속하는 의미는 그대로다. 마커를 관측하지 못하면(evaluate 실패·timeout) False 다. 원인은 ego lite 0.6.4.28(2026-12-03 자동 업데이트)이 `Network.getCookies` 를 "Reading cookies is not allowed" 로 거부해 `check()` 가 매번 RuntimeError 를 내고 네이버 수집·전체 실행이 멈춘 것이다. 실측으로 로그아웃 상태에서 `#gnb_my_layer` 는 display:none, `#gnb_login_layer` 는 보인다. 로그인 상태에서 보인다는 것은 추정이다(개인 계정 로그인 금지로 실측 불가).

@@ -26,7 +26,12 @@ import unicodedata
 #   - 즉시구매가(재확인) : .buy_now_price .amount
 
 # 검색 카드 <a>. 스냅샷·카드 추출·search_results 가 같은 문자열을 쓴다.
-KREAM_PRODUCT_CARD_SELECTOR = 'a.product_card[href*="/products/"]'
+# 일부 검색(예: 1BZ811-V44)은 product_card 가 바깥 div 로 옮겨지고 <a> 가 layout_list_vertical 로 그려진다(2026-12-19 ego lite 실측).
+# 같은 결과 1개 검색인 09T3139-410 은 기존 a.product_card 라, 어떤 조건에서 바뀌는지는 아직 모른다.
+# 안쪽 <p> 구조는 같다. 같은 카드의 중고 링크(/used)는 다른 클래스라 걸리지 않는다.
+KREAM_PRODUCT_CARD_SELECTOR = (
+    'a.product_card[href*="/products/"], .product_card > a.layout_list_vertical[href*="/products/"]'
+)
 
 KREAM_SELECTORS: dict[str, str] = {
     # 검색 결과 페이지: 카드 자체가 <a> 태그

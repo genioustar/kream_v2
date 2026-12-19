@@ -47,12 +47,15 @@ main.py --mode full (기본)
   │     └── 각 청크마다:
   │           1. kream/crawler.py 로 Kream 검색 후 상세 모델번호 완전 일치 검증
   │              (단일 탭 재사용, 검색별 상위 5개 후보, 상세 모델번호 캐시 적중 시 페이지 이동 없음)
-  │           2. kream/comparator.py 로 모델번호 재검증 + 차익 비교 (누적)
-  │           3. kream/cache.py 로 검증을 통과한 결과 중 차익 조건에서 탈락한 모델을 low_trade·price_gap 으로 기록
+  │           2. kream/size_flow.py 로 같은 브라우저 세션에서 사이즈 수집
+  │              (모델번호 검증 통과 + 거래량 >= MIN_TRADE_COUNT 인 Kream 상품 페이지에서 사이즈별 즉시구매가·최근 30일 체결 수,
+  │               Kream 즉시구매가만으로 차익 기준을 넘는 사이즈가 있는 구매처 상품만 열어 사이즈별 재고)
+  │           3. kream/comparator.py 로 모델번호 재검증 + 차익 비교 (누적). 사이즈 검증됨이면 재고 있는 같은 사이즈만 사이즈 단위로 판정
+  │           4. kream/cache.py 로 검증을 통과한 결과 중 차익 조건에서 탈락한 모델을 low_trade·price_gap 으로 기록
   │              (crawler 의 일치 시 삭제가 검색 중에 끝난 뒤라 같은 실행에서 지워지지 않음. 통과 모델은 기록하지 않고 기존 항목 삭제.
   │               거래량 0 이 청크 검증 결과의 80% 를 넘으면 거래량 문구 형식 변경으로 보고 그 청크의 low_trade 는 기록하지 않음)
-  │           4. output/YYYYMMDD/arbitrage_results.json 즉시 저장
-  │           5. output/kream_cache 저장. 일부 결과 뒤 중단이면 차익 저장과 같은 시점.
+  │           5. output/YYYYMMDD/arbitrage_results.json 즉시 저장
+  │           6. output/kream_cache 저장. 일부 결과 뒤 중단이면 차익 저장과 같은 시점.
   │              결과가 없이 바로 중단이면 차익 파일 전에 캐시만 저장하고 다시 올린다. 저장 실패는 경고 후 계속
   │
   └── STEP 4: diff_output.py (전체 크롤 날짜에만 실행)
@@ -81,8 +84,10 @@ resell-sniper/
 │   ├── ego_session.py    # EgoClient, EgoPage — ego-browser 로컬 포트 명령
 │   ├── pacing.py        # pause(), check_response(), CrawlBlockedError
 │   ├── logger.py         # setup_logging() — 루트 핸들러를 한 번만 붙인다
+│   ├── marketplace_stock.py # 구매처(네이버·무신사·SSF) 사이즈별 재고 읽기, 호스트 기준 디스패치
 │   ├── model_names.py    # 사이트 전략별 모델명 추출·오탐 필터
-│   └── models.py         # MarketplaceProduct, KreamProduct, ArbitrageResult, ItemDiff, FieldChange
+│   ├── models.py         # MarketplaceProduct, KreamProduct, ArbitrageResult, SizeArbitrage, 사이즈 수집 데이터, ItemDiff, FieldChange
+│   └── sizes.py          # normalize_size() — Kream·구매처 사이즈 표기 정규화
 │
 ├── adidas/               # 아디다스 공홈 크롤러
 │   ├── __init__.py
@@ -117,7 +122,9 @@ resell-sniper/
 │   ├── crawler.py        # init_kream_page(), search_kream()
 │   ├── cache.py          # 상세 모델번호·검색 부정 캐시 로드·조회·기록·저장, 부정 사유 판정
 │   ├── parser.py         # Kream 셀렉터, 가격·거래량·상세 모델번호 파싱/비교
-│   ├── comparator.py     # find_arbitrage()
+│   ├── comparator.py     # find_arbitrage(), judge_sizes()
+│   ├── sizes.py          # Kream 상품 페이지 사이즈별 즉시구매가·최근 30일 체결 수 읽기
+│   ├── size_flow.py      # collect_size_data() — 청크의 사이즈 시세·구매처 재고 수집 흐름
 │   └── history_marker.py # 직전 날짜 결과와 비교해 저장 이력·가격 변동 표시
 │
 ├── output/               # 크롤링 결과 저장소
@@ -159,6 +166,10 @@ resell-sniper/
 │   ├── test_kream_model_match.py # Kream 상세 모델번호 DOM None·goto 예외 후 계속 읽기·차단·검증·비교 회귀 테스트
 │   ├── test_kream_cache.py       # Kream 상세 모델번호·검색 부정 캐시 로드·사유별 TTL·기록 조건·low_trade/price_gap 판정·가격 하락 재검색·기준값 변경 재검색·거래량 0 청크 가드·검색 목록 제외
 │   ├── test_kream_search_flow.py # Kream 검색 입력 즉시 판정·버튼 셀렉터·렌더링 조건 대기
+│   ├── test_kream_sizes.py       # Kream 구매하기 시트·체결 행 파싱(30일 경계 포함), 가짜 페이지로 스크롤 종료·로그아웃·차단·읽기 실패
+│   ├── test_size_normalize.py    # 사이즈 표기 정규화(W255·250 (품절)·ONE SIZE·문자 사이즈·해석 불가)
+│   ├── test_marketplace_stock.py # 구매처 재고 파싱(네이버·무신사 목록 텍스트, SSF 속성 픽스처)과 호스트 디스패치·차단 비삼킴
+│   ├── test_size_arbitrage.py    # 사이즈 단위 판정·비검증 사유별 기존 동작·부정 캐시 최댓값 판정·수집 흐름·main 저장
 │   ├── test_history_marker.py    # 직전 결과 비교 표시(new/same/changed) 회귀 테스트
 │   ├── test_main_site_registry.py # STEP 1 등록 표·--site 파싱·재수집·네이버 빈 결과 유지·full은 재수집 안 함·종료 코드·__main__ 제거
 │   ├── test_model_names.py       # 모델명 규칙·크롤러 변환 회귀 테스트
@@ -171,7 +182,8 @@ resell-sniper/
 │   ├── test_logger.py            # setup_logging 포맷·멱등·DEBUG 파일/서드파티 INFO 필터·임시 로그 디렉터리·subprocess import 시 핸들러 0·mkdir 0회
 │   ├── test_rule_logging.py      # 저장소 규칙: f-string 로그 금지, setup_logging() 이 __main__ 첫 문장, PROJECT_LOGGERS 정합성, dictConfig·fileConfig 금지
 │   └── fixtures/
-│       └── block_tmp_writes_head.py  # 577f2f9 훅 고정 복사. 수정 금지. HEAD 판정 오라클
+│       ├── block_tmp_writes_head.py  # 577f2f9 훅 고정 복사. 수정 금지. HEAD 판정 오라클
+│       └── ssf_good_options.html     # SSF 상품 HTML 옵션 영역 발췌(일반·floatLi 중복, 스크립트 템플릿, 합성 품절 값)
 
 ├── requirements.txt
 └── venv/
@@ -182,6 +194,7 @@ resell-sniper/
 ### main.py
 - `--mode crawl` — STEP 1만 실행 (모든 사이트 크롤링 후 저장). `--site`가 없으면 오늘자 파일이 있는 사이트는 건너뛴다.
 - `--site KEY [KEY ...]` — crawl 전용. choices는 `SITE_CRAWLERS`의 key다. 고른 키만 등록 표 순서로 한 번씩 실행하고, 오늘자 파일이 있어도 다시 수집해 원자적으로 덮어쓴다. 중복 키는 한 번이다. 빈 결과면 기존 파일 유지(선택 사이트, 그리고 --site 재수집 시 네이버). full·kream과 함께 주면 `parser.error`로 종료 코드 2다.
+- 청크마다 `iter_kream_results` 다음 같은 `create_browser()` 안에서 `kream.size_flow.collect_size_data`로 `SizeData`를 채우고, `find_arbitrage(..., size_data)`와 `record_unprofitable_models(..., size_data.kream_sizes)`에 넘긴다. `sizes`는 `asdict`로 JSON 직렬화한다.
 - `--mode full` — STEP 1~4 전체 실행 (기본값)
 - `--mode kream` — STEP 2~3만 실행 (오늘자 `*_products.json` 로드 후 Kream 검색)
 - `main(mode, site_keys=None)` — `force = mode == "crawl" and site_keys is not None`. 그 다음 `selected = _select_sites(site_keys if force else None)`으로 항상 고른다. crawl이 아니면 `site_keys`를 넘겨도 `None`으로 표 전체를 실행하고 재수집하지 않는다.
@@ -335,6 +348,7 @@ resell-sniper/
 ### naver/diagnostics.py
 - `safe_url(url)` — 기록할 URL에서 쿼리·fragment·사용자 인증정보를 제외한다.
 - `classify_access(...)` — 정확한 보호조치/로그인 URL 또는 화면의 강한 신호와 로그인 상태 화면 신호(`authenticated`)로 접근 상태를 분류한다. 일반 로그인 링크는 신호로 사용하지 않는다.
+- `PAGE_MARKERS_JS` / `classify_page_markers(url, markers)` — 화면의 계정 보호·로그인·보안 확인·로그인 상태 신호를 읽는 JS와 그 결과를 `(사유, authenticated)`로 판정하는 함수. `NaverDiagnostics.check`와 `common/marketplace_stock.py`의 네이버 재고 확인이 함께 쓴다.
 - `NaverAccessError` / `NaverCollectionError` — 진단 코드와 보고서 경로를 포함한 접근 제한/수집 실패 예외. 계정 보호는 `CrawlBlockedError` 계열로 자동 재시도하지 않는다.
 - `NaverDiagnostics` — 네이버 document/XHR/fetch의 요청·HTTP 상태·실패 수와 안전한 이벤트를 수집한다. 주 문서와 알려진 상품 목록 API의 403/429, 계정 보호는 중단 신호다. 로그인·보안 확인은 `pause_reason`만 남기고 수집을 유지한다. 로그인 상태 화면 신호(`#gnb_my_layer` 표시, 추정)는 `authenticated_session` 으로 기록만 한다. 광고·개인화 보조 응답은 진단만 남긴다. `attach()`로 감시 시작, `check()`/`run()`으로 접근 상태를 점검하고 중단 신호면 작업을 취소, `finish()`로 결과 저장, `close()`로 리스너 정리.
 - `authenticated_session` 은 `check()` 마커 evaluate(2초 timeout)의 `authenticated_present` 관측값이며 관측하지 못하면 False 다. ego lite 0.6.4.28 이 쿠키 조회를 거부해 쿠키는 읽지 않는다. 응답 본문·헤더·쿠키 값·입력값·페이지 제목·HTML·스크린샷은 저장하지 않는다. 진단은 디렉터리를 만든 뒤 `write_json_atomic`으로 `output/YYYYMMDD/diagnostics/naver_<run_id>_<site>.json`에 저장한다. `OSError`는 경고와 `diagnostic_write_error`만 남기고 원래 제한 오류를 덮어쓰지 않는다. 내부 서버 판정 사유를 확정하는 기능은 아니다.
@@ -352,7 +366,11 @@ resell-sniper/
 |---|---|
 | `MarketplaceProduct` | 공통 상품 포맷 (site_name, product_name, model_name, price, url, crawled_at, sale_price) — 네이버·아디다스·무신사 등 모든 소스 공유. sale_price는 SITE_DISCOUNT_RATES 할인 적용가, 미적용 시 None |
 | `KreamProduct` | 상세 페이지 모델번호 검증을 통과한 Kream 상품 (실제 model_name, kream_name, kream_price, trade_count, kream_url) |
-| `ArbitrageResult` | 차익 거래 결과 (양쪽 가격, 가격차, 거래량, URL, 체크 시각) |
+| `ArbitrageResult` | 차익 거래 결과 (양쪽 가격, 가격차, 거래량, URL, 체크 시각) + `sizes: list[SizeArbitrage]`, `size_status: str`. 기본값은 `[]`·`not_checked`. `size_status` 상수는 `SIZE_STATUS_*`: `verified`, `not_checked`, `kream_logged_out`, `kream_sizes_unreadable`, `marketplace_unreadable`, `unsupported_site`, `no_size_options`, `size_unmatched` |
+| `SizeArbitrage` | 차익이 나는 사이즈 하나 (`size`, `kream_buy_now_price`, `price_diff`, `trade_count`=최근 30일 체결 수). 정수 그대로 저장한다 |
+| `KreamSizePrice` / `KreamSizeData` | Kream 사이즈 시세. `buy_now_price`는 구매입찰뿐이면 None, `trade_count_30d`는 사이즈별 체결 수. `KreamSizeData.status`가 `verified`일 때만 `sizes`가 의미 있다 |
+| `MarketplaceStock` | 구매처 상품의 사이즈별 재고 (`status`, `in_stock: {정규화 사이즈: 재고 여부}`) |
+| `SizeData` | 한 청크의 수집 결과. `kream_sizes`는 `kream_url`, `stock`은 구매처 상품 url이 키 |
 | `ItemDiff` / `FieldChange` | diff_output.py 전용 변경 추적 모델 |
 
 ### kream/crawler.py
@@ -380,11 +398,29 @@ resell-sniper/
 - `KreamCache(directory)` — `load()`는 파일이 없으면 빈 캐시, JSON이 깨졌거나 형식이 다르면(필드 집합·날짜·가격·기준값 정수 불일치. 판매처 가격이 문자열·bool인 `price_gap` 항목도 여기 든다) 경고 후 그 파일만 빈 캐시로 시작해 모델을 다시 검색한다. 기준값 필드가 없는 `low_trade`·`price_gap` 항목은 형식 불일치가 아니고 그대로 읽되 `negative_is_fresh`가 거짓이다. 알 수 없는 사유 항목만은 파일 전체를 버리지 않고 경고 한 줄을 남긴 뒤 그 항목만 건너뛰어 제외하지 않는다. `detail_model` / `remember_detail_model` / `remember_negative(model_name, reason, checked_on, *, kream_price=None, marketplace_price=None)` / `drop_negative` / `negative_is_fresh(model_name, today, lowest_price=None)`. `remember_negative`는 `price_gap`에만 두 가격을 요구하고 다른 사유에 가격을 주면 `ValueError`다. `low_trade`·`price_gap`은 호출 시점의 `MIN_TRADE_COUNT`·`MIN_PRICE_DIFF`를 항목에 함께 저장한다. `negative_is_fresh`는 사유별 TTL을 따르고, `low_trade`·`price_gap`은 저장된 기준값이 지금 `MIN_TRADE_COUNT`·`MIN_PRICE_DIFF`와 다르거나 없으면 유효기간 안이어도 거짓이다(기준이 바뀌면 옛 판정이 차익 모델을 가릴 수 있어서다). `price_gap`은 현재 판매처 최저가가 기록 때 `marketplace_price`보다 낮거나 모르면(`None`)에도 거짓이다. `save()`는 디렉터리를 만든 뒤 두 파일을 `write_json_atomic`으로 쓴다. 저장 실패는 호출한 `main._save_kream_cache`가 경고만 남기고 파이프라인을 계속한다.
 - `lowest_prices_by_model(products)` — 모델명(앞뒤 공백 제거)별 판매처 최저 실구매가(`comparator.effective_price`). 여러 판매처 상품이 있어도 최저가 하나다.
 - `exclude_fresh_negative(model_names, cache, today, lowest_prices)` — 유효한 부정 캐시 모델명을 검색 목록에서 빼고 `(남은 목록, 사유별 제외 개수)`를 반환한다. 순서는 유지하고 개수는 `NEGATIVE_TTL_DAYS`의 모든 사유를 키로 가진다. `lowest_prices`에 없는 모델은 `price_gap`을 믿지 않고 다시 검색한다. `main`이 그 결과를 청크 분할 전에 검색 대상으로 쓰고 사유별 개수를 한 줄로 남긴다. 남은 목록이 비면 기존 `검색할 모델 없음` 경로로 브라우저를 열지 않는다.
-- `judge_unprofitable(kream_products, lowest_price)` — 모델번호 검증을 통과한 Kream 상품(1개 이상)을 판매처 최저가와 비교하는 순수 함수. 하나라도 `comparator.is_opportunity`를 통과하면 `None`이다. 통과가 없고 거래량(`MIN_TRADE_COUNT`)이 충분한 상품도 없으면 `low_trade`, 있으면 `price_gap`이다. 둘 다 모자라면 `low_trade`가 먼저다. `price_gap`은 거래량이 충분한 상품 중 Kream 가격이 가장 높은 쪽의 `kream_price`와 `lowest_price`를 `NegativeVerdict`에 담는다.
-- `record_unprofitable_models(cache, kream_products_map, lowest_prices, today)` — 청크마다 `find_arbitrage` 직후, 캐시 저장 전에 `main`이 호출한다. 검증 통과 결과(비어 있지 않은 목록)만 판정한다. 빈 결과(결과 없음·불일치)는 crawler가 이미 기록했으니 건드리지 않고, 검색 못 한 모델은 맵에 없어 기록되지 않는다. 차익 조건을 통과한 모델은 기록하지 않고 기존 부정 항목을 지운다. 판매처 가격이 없는 모델은 경고 후 건너뛴다. 한 청크의 검증 통과 결과(Kream 상품 단위, 20개 이상 `LOW_TRADE_ZERO_MIN_SAMPLE`) 중 `trade_count == 0` 비율이 `LOW_TRADE_ZERO_RATIO_LIMIT`(0.8)을 넘으면 거래량 문구 형식이 바뀌어 0으로 잘못 읽은 것으로 보고 그 청크의 `low_trade`를 하나도 기록하지 않고 WARNING 한 줄(비율, 개수)을 남긴다. `price_gap` 기록과 통과 모델의 기존 항목 삭제는 그대로이고, 그 청크의 기존 `low_trade` 항목도 건드리지 않는다. 한도 근거는 logs 실측 거래량 0 비율의 날짜별 최대 48%·청크별 최대 76%이고, 오탐해도 검색이 늘 뿐 모델을 가리지 않는다. crawler의 일치 시 `drop_negative`는 검색 중에 끝나므로 이 기록이 같은 실행에서 지워지지 않는다. 청크마다 `부정 캐시 기록 — low_trade N개, price_gap N개, 차익 조건 통과 N개`를 INFO로 남긴다.
+- `judge_unprofitable(kream_products, lowest_price, kream_sizes=None)` — 모델번호 검증을 통과한 Kream 상품(1개 이상)을 판매처 최저가와 비교하는 순수 함수. `record_unprofitable_models`는 Kream 사이즈 수집이 `kream_logged_out`인 상품이 있는 모델의 `price_gap`을 기록하지 않는다(그날은 최저가 판정이라 비싼 사이즈 차익을 가릴 수 있다). `low_trade`와 차익 통과 시 기존 항목 삭제는 그대로다. `kream_sizes_unreadable`은 기존 동작이다. Kream 가격은 사이즈 시세(`{kream_url: KreamSizeData}`)가 `verified`이고 즉시구매가가 있으면 그 최댓값이다(검색 카드의 최저가로 판정하면 비싼 사이즈로 차익이 나는 모델이 다음 날 검색에서 빠진다). 없으면 카드 가격이다. 하나라도 `comparator.is_opportunity`를 통과하면 `None`이다. 통과가 없고 거래량(`MIN_TRADE_COUNT`)이 충분한 상품도 없으면 `low_trade`, 있으면 `price_gap`이다. 둘 다 모자라면 `low_trade`가 먼저다. `price_gap`은 거래량이 충분한 상품 중 Kream 가격이 가장 높은 쪽의 `kream_price`와 `lowest_price`를 `NegativeVerdict`에 담는다.
+- `record_unprofitable_models(cache, kream_products_map, lowest_prices, today, kream_sizes=None)` — 청크마다 `find_arbitrage` 직후, 캐시 저장 전에 `main`이 호출한다. 검증 통과 결과(비어 있지 않은 목록)만 판정한다. 빈 결과(결과 없음·불일치)는 crawler가 이미 기록했으니 건드리지 않고, 검색 못 한 모델은 맵에 없어 기록되지 않는다. 차익 조건을 통과한 모델은 기록하지 않고 기존 부정 항목을 지운다. 판매처 가격이 없는 모델은 경고 후 건너뛴다. 한 청크의 검증 통과 결과(Kream 상품 단위, 20개 이상 `LOW_TRADE_ZERO_MIN_SAMPLE`) 중 `trade_count == 0` 비율이 `LOW_TRADE_ZERO_RATIO_LIMIT`(0.8)을 넘으면 거래량 문구 형식이 바뀌어 0으로 잘못 읽은 것으로 보고 그 청크의 `low_trade`를 하나도 기록하지 않고 WARNING 한 줄(비율, 개수)을 남긴다. `price_gap` 기록과 통과 모델의 기존 항목 삭제는 그대로이고, 그 청크의 기존 `low_trade` 항목도 건드리지 않는다. 한도 근거는 logs 실측 거래량 0 비율의 날짜별 최대 48%·청크별 최대 76%이고, 오탐해도 검색이 늘 뿐 모델을 가리지 않는다. crawler의 일치 시 `drop_negative`는 검색 중에 끝나므로 이 기록이 같은 실행에서 지워지지 않는다. 청크마다 `부정 캐시 기록 — low_trade N개, price_gap N개, 차익 조건 통과 N개`를 INFO로 남긴다.
 - 캐시를 끄는 실행 옵션은 없다. 비우려면 `output/kream_cache/`를 삭제한다. 모델번호 파싱·비교 규칙을 바꾸면 `output/kream_cache/`를 삭제한다.
 - 새 캐시 파일을 옛 코드(병합 전 main)로 읽으면 형식 불일치로 부정 캐시 전체가 비워진다. 병합 전에는 같은 `output/`으로 옛 코드를 실행하지 않는다.
 - 같은 캐시 디렉터리를 두 실행이 동시에 저장하면 나중 저장이 파일을 덮어쓴다. 파일은 깨지지 않고, 기록은 덜 쌓인 쪽이 된다.
+
+### common/sizes.py
+- `normalize_size(raw)` — Kream `W255`·`255`, 구매처 `250 (품절)`·`240 ... 4개 남음`을 `"255"`·`"250"`·`"240"` 키로 바꾼다. 첫 비어 있지 않은 줄의 앞부분만 본다. 의류 문자 사이즈(XS~XXXL, 2XL~5XL)는 대문자, `ONE SIZE`는 `ONE_SIZE_KEY`, 해석 불가는 None. 정규화 키가 정확히 같을 때만 같은 사이즈로 매칭한다.
+
+### common/marketplace_stock.py
+- `marketplace_site(url)` — URL 호스트로 `naver`(`*.naver.com`)·`musinsa`·`ssfshop`을 판별한다. 그 밖과 URL 없음은 None.
+- `read_marketplace_stock(page, product)` — `_STOCK_READERS` 표로 사이트별 읽기 함수를 부른다. 지원하지 않는 사이트는 `unsupported_site`, 읽기 실패는 `marketplace_unreadable`, 옵션 없음은 `no_size_options`. 읽기 전에 `SITE_DELAY_*` 범위로 쉰다. `CrawlBlockedError`는 삼키지 않는다.
+- 네이버·무신사는 브라우저로 상품 페이지를 열고(`domcontentloaded`, 이동 예외는 본문을 확인해 계속, 403/429는 중단) 옵션 목록 항목 텍스트를 `stock_from_option_texts`로 해석한다(`(품절)`이면 재고 없음). 네이버는 `사이즈` 버튼만 있으면 누르고, `색상`·`컬러` 단이 같이 있으면 `unsupported_site`다. 네이버 페이지를 열면 `PAGE_MARKERS_JS`와 `classify_page_markers`로 주소와 본문(보호 문구·캡차·로그인 입력)을 함께 보고, 계정 보호·로그인·보안 확인이면 `CrawlBlockedError`로 중단한다. 항목 셀렉터는 사이트별 상수다(`NAVER_OPTION_ITEM_SELECTOR`, 무신사는 `.static-dropdown-menu div[class*="SelectOptionItemContainer"]`). 무신사 항목 텍스트는 `230 (품절)\n재입고 알림` 형태라 첫 줄로 사이즈를, `(품절)` 포함 여부로 재고를 판정한다. 무신사는 `선택 목록 열기` 버튼이 0개면 `no_size_options`, 2개 이상이면 `unsupported_site`다.
+- SSF SHOP은 서버 렌더 HTML에 옵션 속성이 있어(2026-12-07 실측) `ssfshop.crawler._fetch_html_async`로 HTTP 한 번만 읽고 `parse_ssf_options`로 해석한다. `li.select-item a.select-value[optcd][statcd]`를 `optcd`로 합치고(일반·floatLi 중복), `statcd == SALE_PROGRS`만 재고 있음이다. `boxIndex` 속성이 있는 항목만 옵션 단으로 세고(배송 방법 항목은 속성이 없다), 단이 둘 이상이면 `unsupported_site`다. 403/429는 `check_response`가 `CrawlBlockedError`로 바꾼다.
+- 나이키·아디다스·special 등은 `unsupported_site`다.
+
+### kream/sizes.py
+- `read_kream_sizes(page, kream_url, today)` — 상품 페이지를 열어 차단(HTTP 403/429·차단 문구)이면 `CrawlBlockedError`, 상단 링크가 `로그인`이거나 `구매하기`가 `/login`으로 이동하면 `KreamLoggedOutError`를 올린다. 그 밖의 읽기 실패는 `kream_sizes_unreadable` 결과로 돌려준다. 순서는 `구매하기` 클릭 → `.select_option_picker` 항목 읽기 → `a[aria-label="닫기"]` → `거래 내역 더보기` 클릭 → 서랍(`.product-transaction-history-drawer__content`, 바텀시트 아님) 안 `.market_price_table .price_body .body_list` 체결 행 읽기다. 판매·구매 입찰 표도 같은 형식이지만 세 번째 칸이 수량이라 `YY/MM/DD` 날짜 필터가 거른다. 본문에도 최근 5건이 같은 형식으로 있어 가장 나중에 열린 서랍 안의 행만 센다. 서랍 자손에는 스크롤 영역이 없어 자손을 먼저 보고 없으면 조상(`.drawer__content`)에서 overflow auto/scroll 이면서 내용이 넘치는 첫 요소를 내린다. 가장 오래된 행이 기간 시작일보다 이전이면 멈추고, 증가가 없어도(재대기 1회 뒤 INFO, 이력의 끝) 멈추고, `MAX_TRADE_SCROLLS`(12)에서 멈추며 WARNING을 남긴다.
+- `parse_buy_now_options(texts)` — `{정규화 사이즈: 즉시구매가 또는 None(구매입찰)}`. 해석 못 한 항목이 하나라도 있으면 None(화면 형식 변경으로 보고 읽기 실패 처리). `count_recent_trades(rows, today, window_days)` — 기간 안 사이즈별 체결 수. 기간 시작일은 `today - KREAM_SIZE_TRADE_WINDOW_DAYS`이고 정확히 그날 체결도 포함한다. 날짜는 `YY/MM/DD`이고 칸 끝에 오며, `빠른배송\n26/11/04`처럼 앞에 배송 표시가 붙을 수 있어 끝 기준으로 찾는다(JS는 행의 날짜 칸에 날짜만 담아 돌려준다). 행 칸 수는 `TRADE_ROW_CELLS`를 JS에 인자로 넘긴다. 로그인 상태 evaluate가 실패하면 판정 불가로 보고 진행한다(로그아웃이면 구매하기 뒤 `/login` 이동이 잡는다). 스크롤 영역을 못 찾았거나 스크롤 상한에 닿으면 WARNING을 남기고, 한 번 더 기다려도 행이 늘지 않으면 이력의 끝으로 보고 INFO만 남긴다.
+- 사이즈 데이터는 캐시하지 않는다. 가격·재고는 매 실행 새로 읽는다.
+
+### kream/size_flow.py
+- `collect_size_data(context, kream_products_map, marketplace_products, size_data, today=None)` — 읽을 상품이 없으면 브라우저를 건드리지 않는다. 있으면 검색이 쓰던 작업 탭을 `context.close_work_page()`로 닫고 `init_kream_page`로 다시 열어(Kream 메인 1회) 탭 하나로 이어간다. 1) 모델번호 검증을 통과했고 `trade_count >= MIN_TRADE_COUNT`이며 같은 모델의 구매처 상품이 있는 Kream 상품마다 `read_kream_sizes`. 로그아웃이면 WARNING 한 번, 남은 상품을 `kream_logged_out`으로 표시하고 멈춘다. 2) `size_price_candidates`가 비지 않은(즉시구매가만으로 차익 기준을 넘는 사이즈가 있는) 구매처 상품만 `read_marketplace_stock`. 결과는 `size_data`에 채우고, `CrawlBlockedError`로 중단돼도 그때까지 읽은 값은 남는다.
 
 ### kream/parser.py
 - `KREAM_PRODUCT_CARD_SELECTOR` — 검색 카드 `<a>` 셀렉터. `KREAM_SELECTORS["search_results"]`, Enter 직전 href 스냅샷, 카드 추출이 같은 문자열을 쓴다.
@@ -397,7 +433,9 @@ resell-sniper/
 ### kream/comparator.py
 - `effective_price(p)` — MarketplaceProduct의 sale_price가 있으면 그것을, 없으면 price를 반환. `kream/cache.py`의 판매처 최저가도 이 함수를 쓴다.
 - `is_opportunity(marketplace_price, kream_price, trade_count)` — 거래량·가격차 필터 판정. `kream/cache.py`의 `judge_unprofitable`이 같은 판정을 써 차익 조건과 부정 기록이 어긋나지 않는다.
-- `find_arbitrage(marketplace_products, kream_products_map)` — 가격·거래량 필터 전에 마켓 상품 모델번호와 Kream 상세 모델번호를 다시 완전 일치 비교한다. 가격 기준은 `effective_price(marketplace)`이며 `ArbitrageResult.marketplace_price = effective price`, `price_diff = kream_price - effective_price`
+- `size_price_candidates(marketplace_price, kream_sizes)` — 재고와 무관하게 즉시구매가가 있고 차익이 `MIN_PRICE_DIFF` 이상인 사이즈. 구매처 상품을 열지 정할 때와 판정이 같은 규칙을 쓴다.
+- `judge_sizes(marketplace, kream, size_data)` — `(size_status, 차익 사이즈 목록, 구매처에 없는 사이즈 수)`. Kream 사이즈가 `verified`이고 구매처 재고도 `verified`일 때만 재고 있음 ∩ 즉시구매가 있음 ∩ 차익 `MIN_PRICE_DIFF` 이상인 사이즈를 `price_diff` 내림차순으로 돌려준다. 읽지 못한 사유는 그 값을, 사이즈 수집 결과가 없거나 필요한 구매처 재고를 읽지 않았으면 `not_checked`, 구매처 URL이 없으면 `unsupported_site`다. Kream 전체 사이즈 키(구매입찰 포함)와 구매처 옵션 키의 교집합이 비면(표기 체계 차이, 예: 구매처 `95(M)`→`95`, Kream `M`) `size_unmatched`이고 목록은 비어 있다. 같은 표기인데 차익 사이즈만 구매처에 없으면 `verified`라 행이 빠진다. 교집합이 있으면 사이즈 판정이다.
+- `find_arbitrage(marketplace_products, kream_products_map, size_data=None)` — 가격·거래량 필터 전에 마켓 상품 모델번호와 Kream 상세 모델번호를 다시 완전 일치 비교한다. 가격 기준은 `effective_price(marketplace)`다. `verified`면 모델 거래량(`MIN_TRADE_COUNT`)과 `sizes`가 있어야 통과하고(사이즈가 비면 행을 뺀다) 행의 `kream_price`·`price_diff`는 차익 최대 사이즈 값이다. `size_unmatched`를 포함한 그 외 상태는 `price_diff = kream_price - effective_price` 모델 단위 판정 그대로(최저가 `kream_price`, `is_opportunity`)이고 `sizes=[]`에 `size_status`로 사유만 표시한다. 사이즈 키 불일치(가격 기준은 넘지만 구매처 옵션에 없는 Kream 사이즈) 수는 INFO 한 줄로 요약한다.
 
 ### kream/history_marker.py
 - `find_previous_result_path(output_dir)` — 오늘 폴더(`output_dir.name`) 이전의 `YYYYMMDD` 폴더 중 `arbitrage_results.json`이 실제 존재하는 가장 최신 파일 경로. 없으면 `None`
@@ -421,6 +459,7 @@ resell-sniper/
 | `SEARCH_URLS` | 8개 사이트 | 네이버 크롤링 대상. 각 항목의 `model_strategy`로 사이트별 표기 규칙 선언 |
 | `MIN_TRADE_COUNT` | 100 | Kream 거래량 최솟값 |
 | `MIN_PRICE_DIFF` | 5,000 | 차익 최솟값 (원) |
+| `KREAM_SIZE_TRADE_WINDOW_DAYS` | 30 | 사이즈별 체결 수를 세는 기간(일) |
 | `SITE_DELAY_MIN_SEC` / `SITE_DELAY_MAX_SEC` | 1 / 3 | 네이버 스토어 전환 대기(초) |
 
 

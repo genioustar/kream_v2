@@ -75,6 +75,32 @@ def classify_access(
     return None
 
 
+# 화면에서 계정 보호·로그인·보안 확인·로그인 상태 신호를 읽는다. NaverDiagnostics.check 와 구매처 재고 확인이 함께 쓴다.
+PAGE_MARKERS_JS = """() => {
+                    const visible = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+                        && getComputedStyle(el).visibility !== 'hidden';
+                    const text = (document.body?.innerText || '').slice(0, 30000).replace(/\\s+/g, ' ');
+                    const protection = /회원님의 아이디를 보호하고 있습니다|회원님의 아이디가 보호조치|아이디가 보호조치 되었습니다|보호조치된 아이디입니다/.test(text);
+                    const password = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+                    const username = Array.from(document.querySelectorAll('input[name="id"], input[name="loginId"], input[autocomplete="username"]')).some(visible);
+                    const challenge = /비정상적인 접근이 감지|접근이 제한되었습니다|자동입력 방지문자를 입력|자동입력 방지 문자를 입력/.test(text)
+                        || Array.from(document.querySelectorAll('input[name="captcha"], input#captcha, input[name="captchaKey"]')).some(visible);
+                    // 로그인 시 #gnb_my_layer 가 보일 것으로 추정한다(개인 계정 로그인 금지라 실측 불가, 로그아웃 상태는 display:none 실측).
+                    const authenticated = visible(document.querySelector('#gnb_my_layer'));
+                    return {protection_present: protection, login_present: password && username, challenge_present: challenge, authenticated_present: authenticated};
+                }"""
+
+
+def classify_page_markers(url: str, markers: dict) -> tuple[str | None, bool]:
+    """PAGE_MARKERS_JS 결과(markers)와 주소로 (접근 상태 사유, 로그인 상태 여부)를 판정한다. markers 는 변경하지 않는다."""
+    signals = dict(markers)
+    authenticated = bool(signals.pop("authenticated_present", False))
+    reason = classify_access(url, authenticated=authenticated, **signals)
+    if signals.get("login_present") or reason == "login_required":
+        reason = "account_protection" if reason == "account_protection" else "login_required"
+    return reason, authenticated
+
+
 class NaverAccessError(CrawlBlockedError):
     def __init__(self, reason: str, report_path: Path):
         self.reason = reason
@@ -275,24 +301,9 @@ class NaverDiagnostics:
             # ego lite 0.6.4.28 이 쿠키 조회를 막아 화면 신호로 판정한다. 관측하지 못하면 False 로 둔다.
             self.data["authenticated_session"] = False
             try:
-                markers = await asyncio.wait_for(self.page.evaluate("""() => {
-                    const visible = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
-                        && getComputedStyle(el).visibility !== 'hidden';
-                    const text = (document.body?.innerText || '').slice(0, 30000).replace(/\\s+/g, ' ');
-                    const protection = /회원님의 아이디를 보호하고 있습니다|회원님의 아이디가 보호조치|아이디가 보호조치 되었습니다|보호조치된 아이디입니다/.test(text);
-                    const password = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
-                    const username = Array.from(document.querySelectorAll('input[name="id"], input[name="loginId"], input[autocomplete="username"]')).some(visible);
-                    const challenge = /비정상적인 접근이 감지|접근이 제한되었습니다|자동입력 방지문자를 입력|자동입력 방지 문자를 입력/.test(text)
-                        || Array.from(document.querySelectorAll('input[name="captcha"], input#captcha, input[name="captchaKey"]')).some(visible);
-                    // 로그인 시 #gnb_my_layer 가 보일 것으로 추정한다(개인 계정 로그인 금지라 실측 불가, 로그아웃 상태는 display:none 실측).
-                    const authenticated = visible(document.querySelector('#gnb_my_layer'));
-                    return {protection_present: protection, login_present: password && username, challenge_present: challenge, authenticated_present: authenticated};
-                }"""), timeout=2)
-                authenticated = bool(markers.pop("authenticated_present", False))
+                markers = await asyncio.wait_for(self.page.evaluate(PAGE_MARKERS_JS), timeout=2)
+                reason, authenticated = classify_page_markers(self.page.url, markers)
                 self.data["authenticated_session"] = authenticated
-                reason = classify_access(self.page.url, authenticated=authenticated, **markers)
-                if markers.get("login_present") or reason == "login_required":
-                    reason = "account_protection" if reason == "account_protection" else "login_required"
                 if reason:
                     self._event("page_signal", self.page.url, reason=reason)
                 self._note_access(reason)

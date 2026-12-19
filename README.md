@@ -96,7 +96,7 @@ python main.py --mode kream
 | `ssfshop_products.json`  | SSF SHOP ADIDAS KOREA 브랜드관 전체 상품 (의류·잡화·신발) |
 | `nike_products.json`     | 나이키 세일 수집 상품                          |
 | `special_products.json`  | special URL 수집 상품                           |
-| `arbitrage_results.json` | 차익 거래 가능 상품 목록 (가격 차이 기준 정렬) |
+| `arbitrage_results.json` | 차익 거래 가능 상품 목록 (가격 차이 기준 정렬). 구매처 재고가 있는 사이즈만 Kream 같은 사이즈 즉시구매가와 비교해 `sizes`(사이즈, Kream 즉시구매가, 차익, 최근 30일 체결 수)에 담고, `size_status`가 `verified`가 아니면(Kream 로그아웃·구매처 미지원 등) 모델 단위 판정에 사유만 표시한다 |
 
 ## 설정
 
@@ -108,6 +108,7 @@ python main.py --mode kream
 | `SEARCH_URLS[*].navigation` | `direct` (루티크: `store_search_ui`) | 검색 URL 직접 이동 대신 공개 스토어 검색 UI 사용 |
 | `MIN_TRADE_COUNT`        | `100`                      | Kream 최소 거래량 필터                    |
 | `MIN_PRICE_DIFF`         | `5000`                     | 최소 차익 기준 (원)                       |
+| `KREAM_SIZE_TRADE_WINDOW_DAYS` | `30`                 | 사이즈별 체결 수를 세는 기간 (일)         |
 | `SITE_DELAY_MIN_SEC` / `SITE_DELAY_MAX_SEC` | `1` / `3` | 스토어 전환 대기(초) |
 
 

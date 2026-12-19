@@ -1,5 +1,18 @@
 # 변경 히스토리
 
+## 2026-12-07 — 사이즈별 차익 판정과 사이즈별 최근 30일 거래량
+
+- [결정] 사용자 결정. 거래량 기간은 최근 30일이고, 결과 형태는 기존 모델 1행을 유지하면서 `sizes` 목록을 덧붙인다. 사용자는 바로 팔지 않으므로 비교 기준은 즉시구매가(판매 입찰 최저가)다.
+- [Kream·비교] `arbitrage_results.json` 행에 `sizes`(사이즈, `kream_buy_now_price`, `price_diff`, `trade_count`=30일 체결 수)와 `size_status`를 추가했다. `size_status == verified`면 구매처에 재고가 있고 Kream 즉시구매가가 있으며 차익이 `MIN_PRICE_DIFF` 이상인 같은 사이즈만 담고(차익 내림차순), 사이즈가 없으면 행을 뺀다. 행의 `kream_price`·`price_diff`는 차익 최대 사이즈 값이다. 모델 거래량 필터는 그대로다. 읽지 못한 사유(`kream_logged_out`·`kream_sizes_unreadable`·`marketplace_unreadable`·`unsupported_site`·`no_size_options`·`not_checked`)는 모델 단위 판정을 그대로 쓰고 `sizes=[]`에 사유만 표시해 결과를 잃지 않는다.
+- [사용자 결정] Kream 전체 사이즈 키(구매입찰 포함)와 구매처 옵션 키가 하나도 겹치지 않으면(구매처 `95(M)`→`95`, Kream `M` 같은 표기 체계 차이) 행을 빼지 않고 모델 단위로 표시한다. `size_status="size_unmatched"`, `sizes=[]`, 최저가 `kream_price`·`is_opportunity` 기존 판정이다. 같은 표기인데 차익 사이즈만 구매처에 없으면 `verified`라 행을 뺀다.
+- [Kream] `kream/sizes.py`가 상품 페이지의 `구매하기` 시트(`.select_option_picker`)에서 사이즈별 즉시구매가를, `거래 내역 더보기`가 여는 서랍(`.product-transaction-history-drawer__content`, 행은 `.market_price_table .price_body .body_list`)에서 30일 체결 수를 읽는다. 서랍 자손에는 스크롤 영역이 없어 조상 `.drawer__content`를 내린다. 날짜 칸이 `빠른배송\n26/11/04`일 수 있어 칸 끝 기준으로 찾는다. 로그인한 ego lite 프로필이 필요하고 로그아웃이면 그 청크의 사이즈 수집을 멈춘다. 로그인 상태 evaluate 실패는 판정 불가로 보고 진행한다. 사이즈 데이터는 캐시하지 않는다.
+- [구매처] `common/marketplace_stock.py`가 호스트로 판별한다. 네이버·무신사는 브라우저(항목 셀렉터는 사이트별 상수), SSF SHOP은 서버 HTML(`optcd`·`statcd`, `boxindex` 있는 항목만 옵션 단)을 HTTP 한 번으로 읽는다. 나이키·아디다스·special은 `unsupported_site`다. 네이버는 URL만이 아니라 `NaverDiagnostics.check`와 같은 화면 마커(`PAGE_MARKERS_JS`, `classify_page_markers`)로 보호·로그인·보안 확인 화면을 막는다. 정규화 키는 `common/sizes.normalize_size` 한 곳이다.
+- [근거] 2026-12-07 ego lite 실측. Kream 상품 184932 구매하기 시트 15개 항목(판매 물량 없으면 `구매입찰`), 대표가 272,000원이 사이즈 중 최저 즉시구매가였다. 체결 내역은 스크롤마다 약 50건씩 늘고 본문에도 최근 5건이 같은 형식으로 있어 서랍 안 행만 센다. 첫 50행 중 11행이 빠른배송 표기였다. SSF 상품 HTML은 HTTP 200으로 옵션 속성이 서버 렌더에 있음을 확인했다(1회 요청).
+- [Kream] 부정 캐시 `price_gap` 판정의 Kream 가격은 사이즈 시세가 있으면 사이즈 즉시구매가 최댓값이다.
+  - SUPERSEDED: 검색 카드 가격(사이즈 중 최저가)으로 `price_gap` 판정 — 비싼 사이즈로 차익이 나는 모델이 다음 날 검색에서 빠진다. 사이즈 시세가 없으면 기존 동작이다.
+- [사용자 결정] Kream 로그아웃으로 사이즈를 못 읽은 모델은 그날 `price_gap`을 기록하지 않는다. 사이즈 최댓값을 몰라 카드(최저가)로 판정하면 비싼 사이즈 차익이 있는 모델이 최대 3일 검색에서 빠진다. `low_trade`와 차익 통과 시 기존 항목 삭제는 그대로이고 `kream_sizes_unreadable`은 기존 동작이다.
+- [main] 청크마다 Kream 검색과 같은 `create_browser()` 안에서 `collect_size_data`를 실행한다. 단일 탭 제약 때문에 검색이 쓰던 작업 탭을 닫고 Kream 메인을 다시 연다. 읽을 상품이 없으면 브라우저를 건드리지 않는다.
+
 ## 2026-12-03 — 네이버 로그인 상태 진단을 쿠키 조회에서 화면 신호로 교체
 
 - [네이버] `NaverDiagnostics.check()` 가 `#gnb_my_layer` 표시 여부(`authenticated_present`)를 마커 evaluate 로 읽어 `authenticated_session` 을 기록한다. 기록만 하고 수집은 계속하는 의미는 그대로다. 마커를 관측하지 못하면(evaluate 실패·timeout) False 다. 원인은 ego lite 0.6.4.28(2026-12-03 자동 업데이트)이 `Network.getCookies` 를 "Reading cookies is not allowed" 로 거부해 `check()` 가 매번 RuntimeError 를 내고 네이버 수집·전체 실행이 멈춘 것이다. 실측으로 로그아웃 상태에서 `#gnb_my_layer` 는 display:none, `#gnb_login_layer` 는 보인다. 로그인 상태에서 보인다는 것은 추정이다(개인 계정 로그인 금지로 실측 불가).
